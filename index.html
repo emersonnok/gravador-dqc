@@ -93,6 +93,11 @@
   }
   function falhar(texto) { $('erro-texto').textContent = texto; mostrar('t-erro'); }
   function espera(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+  // Barra em decibeis, igual ao medidor do OBS: -60 dB = vazia, 0 dB = cheia.
+  function nivelPct(m) {
+    if (!(m > 0.001)) return 0;
+    return Math.max(0, Math.min(100, Math.round((20 * Math.log10(m) + 60) / 60 * 100)));
+  }
   function avisar(texto) {
     var a = $('aviso');
     if (texto) { a.textContent = texto; a.classList.add('ativa'); } else { a.classList.remove('ativa'); }
@@ -345,7 +350,7 @@
         var m = 0;
         for (var i = 0; i < amostras.length; i++) { var v = Math.abs(amostras[i]); if (v > m) m = v; }
         if (m > pico) pico = m;
-        $('barra').style.width = Math.min(100, Math.round(m * 160)) + '%';
+        $('barra').style.width = nivelPct(m) + '%';
       }
       if (estadoLocal === 'gravando' && inicioLocal) {
         var s = Math.floor((Date.now() - inicioLocal) / 1000);

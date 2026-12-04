@@ -112,6 +112,11 @@
     (filhos || []).forEach(function (f) { e.appendChild(f); });
     return e;
   }
+  // Barra em decibeis, igual ao medidor do OBS: -60 dB = vazia, 0 dB = cheia.
+  function nivelPct(m) {
+    if (!(m > 0.001)) return 0;
+    return Math.max(0, Math.min(100, Math.round((20 * Math.log10(m) + 60) / 60 * 100)));
+  }
   function espera(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
   function limpo(t) { return String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || 'sem-nome'; }
 
@@ -282,7 +287,7 @@
       if (p.erro) celSituacao.appendChild(el('div', { classe: 'alerta', texto: p.erro }));
 
       if (!ultimoSom[p.id] || p.nivel > 0.02) ultimoSom[p.id] = agora;
-      var barra = el('div'); barra.style.width = Math.min(100, Math.round(p.nivel * 160)) + '%';
+      var barra = el('div'); barra.style.width = nivelPct(p.nivel) + '%';
       var celSom = el('td', null, [el('div', { classe: 'medidor' }, [barra])]);
       var mudo = (agora - ultimoSom[p.id]) / 1000;
       if (situacao === 'gravando' && mudo > 30) celSom.appendChild(el('div', { classe: 'alerta', texto: 'sem som há ' + Math.round(mudo) + 's' }));
