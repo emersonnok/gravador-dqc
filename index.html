@@ -28,6 +28,8 @@
   .mini { font-size:13px; color:var(--sub); }
   .aviso { background:#3a2c10; color:#ffd58a; border-radius:10px; padding:12px; font-size:15px; margin-top:16px; display:none; }
   .aviso.ativa { display:block; }
+  #mic-escolha { margin-top:18px; text-align:left; }
+  #mic-lista { width:100%; font-size:16px; padding:12px; margin-top:6px; border-radius:10px; border:1px solid #3a3f49; background:#14161a; color:var(--txt); }
 </style>
 </head>
 <body>
@@ -58,6 +60,11 @@
     <p class="sub" id="instrucao"></p>
     <div class="medidor"><div id="barra"></div></div>
     <p class="mini">Fale alguma coisa: a barra verde precisa se mexer.</p>
+    <div id="mic-escolha">
+      <label class="mini" for="mic-lista">Microfone que vai ser gravado:</label>
+      <select id="mic-lista"></select>
+      <p class="mini">Escolha o mesmo microfone que você usa no Restream.</p>
+    </div>
     <p class="mini" id="mic-nome"></p>
     <p class="mini" id="envio"></p>
     <div class="aviso" id="aviso"></div>
@@ -107,12 +114,13 @@
 
   var sessao = null, eu = null, stream = null;
   var estadoLocal = 'entrada'; // entrada, aguardando, gravando, finalizando, concluido
-  var relogio = null, gravador = null, analisador = null, amostras = null;
+  var relogio = null, gravador = null, analisador = null, amostras = null, ctxAudio = null, fonteAudio = null;
   var pico = 0, fila = [], copia = [], enviando = false, enviadas = 0, seq = 0, falhasSeguidas = 0;
   var extensao = 'webm', tipoMime = 'audio/webm';
   var desvio = 0, melhorIda = Infinity;
   var inicioLocal = null, inicioServidorMs = null, inicioEnviado = false;
   var gravacaoParou = false, erroAtual = null, ocupado = false, ultimoSinal = 0;
+  var trocando = false, pedidoEmAndamento = null, pedidoTratado = null;
 
   // Chama uma funcao do banco e aproveita a resposta para acertar o relogio
   // com o servidor (cada computador tem um horario um pouco diferente).
@@ -153,27 +161,24 @@
     botao.disabled = true;
     try { localStorage.setItem('gravador_nome', nome); } catch (e) {}
 
+    // Tenta abrir o ultimo microfone escolhido neste computador.
+    var salvo = null;
+    try { salvo = localStorage.getItem('gravador_mic'); } catch (e) {}
     try {
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          channelCount: 1,
-          sampleRate: 48000,
-          echoCancellation: !!sessao.cancelar_eco,
-          noiseSuppression: false,
-          autoGainControl: false
-        }
-      });
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(restricoes(salvo));
+      } catch (e1) {
+        if (!salvo || e1.name === 'NotAllowedError') throw e1;
+        stream = await navigator.mediaDevices.getUserMedia(restricoes(null));
+      }
     } catch (e) {
       botao.disabled = false;
       falhar('O microfone não foi liberado. Clique no cadeado ao lado do endereço da página, permita o microfone e recarregue.');
       return;
     }
 
+    vigiarFaixa(stream);
     var faixa = stream.getAudioTracks()[0];
-    faixa.addEventListener('ended', function () {
-      erroAtual = 'microfone desconectado';
-      avisar('O microfone foi desconectado. Reconecte e recarregue esta página.');
-    });
 
     try {
       var d = await chamar('gravador_entrar', {
@@ -192,25 +197,148 @@
     }
 
     $('ola').textContent = 'Olá, ' + nome + '!';
-    $('mic-nome').textContent = faixa.label ? 'Microfone: ' + faixa.label : '';
+    mostrarNomeMic();
     estadoLocal = 'aguardando';
     pintar();
     mostrar('t-ativa');
     ligarMedidor();
     ligarRelogio();
+    preencherLista();
+    navigator.mediaDevices.addEventListener('devicechange', preencherLista);
     reagir(eu.estado);
+  }
+
+  // ---------- escolha do microfone ----------
+  function restricoes(deviceId) {
+    var a = {
+      channelCount: 1,
+      sampleRate: 48000,
+      echoCancellation: !!sessao.cancelar_eco,
+      noiseSuppression: false,
+      autoGainControl: false
+    };
+    if (deviceId) a.deviceId = { exact: deviceId };
+    return { audio: a };
+  }
+
+  function vigiarFaixa(s) {
+    s.getAudioTracks()[0].addEventListener('ended', function () {
+      if (s !== stream) return;
+      erroAtual = 'microfone desconectado';
+      avisar('O microfone foi desconectado. Reconecte e escolha de novo na lista (ou recarregue a página).');
+    });
+  }
+
+  function mostrarNomeMic() {
+    var f = stream && stream.getAudioTracks()[0];
+    $('mic-nome').textContent = f && f.label ? 'Gravando do microfone: ' + f.label : '';
+  }
+
+  async function preencherLista() {
+    if (!stream) return;
+    var lista = $('mic-lista');
+    var aparelhos = [];
+    try { aparelhos = await navigator.mediaDevices.enumerateDevices(); } catch (e) {}
+    // "default" e "communications" sao atalhos do Windows para um aparelho real;
+    // mostramos so os aparelhos reais para nao confundir.
+    var mics = aparelhos.filter(function (d) {
+      return d.kind === 'audioinput' && d.deviceId !== 'default' && d.deviceId !== 'communications';
+    });
+    var ajuste = stream.getAudioTracks()[0].getSettings ? stream.getAudioTracks()[0].getSettings() : {};
+    var atual = ajuste.deviceId;
+    if (!mics.some(function (d) { return d.deviceId === atual; })) {
+      var mesmo = mics.filter(function (d) { return ajuste.groupId && d.groupId === ajuste.groupId; })[0];
+      atual = mesmo ? mesmo.deviceId : null;
+    }
+    lista.textContent = '';
+    if (!atual) {
+      var o0 = document.createElement('option');
+      o0.value = ''; o0.textContent = 'Escolha o microfone...'; o0.selected = true;
+      lista.appendChild(o0);
+    }
+    mics.forEach(function (d, i) {
+      var o = document.createElement('option');
+      o.value = d.deviceId;
+      o.textContent = d.label || ('Microfone ' + (i + 1));
+      if (d.deviceId === atual) o.selected = true;
+      lista.appendChild(o);
+    });
+    informarMicrofones(mics, atual);
+  }
+
+  // Conta para o painel qual microfone esta em uso e quais existem aqui,
+  // para o Emerson poder trocar a distancia.
+  async function informarMicrofones(mics, atual) {
+    if (!eu || !stream) return;
+    var lista = mics.map(function (d, i) { return { id: d.deviceId, nome: d.label || ('Microfone ' + (i + 1)) }; });
+    var tratado = pedidoTratado;
+    try {
+      await chamar('gravador_microfones', {
+        p_id: eu.participante_id, p_chave: eu.chave,
+        p_microfone: stream.getAudioTracks()[0].label || null, p_microfone_id: atual,
+        p_lista: lista, p_pedido_tratado: tratado
+      });
+      if (pedidoTratado === tratado) pedidoTratado = null;
+    } catch (e) {}
+  }
+
+  async function trocarMicrofone(id, remoto) {
+    if (!id || estadoLocal !== 'aguardando' || trocando) return false;
+    trocando = true;
+    var lista = $('mic-lista');
+    lista.disabled = true;
+    try {
+      var novo = await navigator.mediaDevices.getUserMedia(restricoes(id));
+      if (estadoLocal !== 'aguardando') {
+        // a gravacao comecou enquanto trocava: fica com o microfone que ja estava
+        novo.getTracks().forEach(function (t) { t.stop(); });
+      } else {
+        var velho = stream;
+        stream = novo;
+        vigiarFaixa(novo);
+        conectarMedidor();
+        reiniciarRelogio();
+        velho.getTracks().forEach(function (t) { t.stop(); });
+        try { localStorage.setItem('gravador_mic', id); } catch (e) {}
+        mostrarNomeMic();
+        if (erroAtual === 'microfone desconectado') { erroAtual = null; avisar(null); }
+        if (remoto) avisar('O Emerson trocou o seu microfone para: ' + (novo.getAudioTracks()[0].label || 'outro microfone') + '.');
+      }
+    } catch (e) {
+      avisar(remoto
+        ? 'O Emerson tentou trocar o seu microfone, mas esse aparelho não respondeu.'
+        : 'Não consegui usar esse microfone. Confira se ele está conectado e escolha de novo.');
+    }
+    if (remoto) pedidoTratado = id;
+    trocando = false;
+    lista.disabled = false;
+    pintar();
+    await preencherLista();
+    return true;
+  }
+
+  $('mic-lista').addEventListener('change', function (ev) { trocarMicrofone(ev.target.value, false); });
+
+  // ---------- medidor de som ----------
+  function conectarMedidor() {
+    if (!ctxAudio) return;
+    try {
+      if (fonteAudio) fonteAudio.disconnect();
+      fonteAudio = ctxAudio.createMediaStreamSource(stream);
+      analisador = ctxAudio.createAnalyser();
+      analisador.fftSize = 2048;
+      amostras = new Float32Array(analisador.fftSize);
+      fonteAudio.connect(analisador);
+      if (ctxAudio.state === 'suspended') ctxAudio.resume();
+    } catch (e) { analisador = null; }
   }
 
   function ligarMedidor() {
     try {
       var Ctx = window.AudioContext || window.webkitAudioContext;
-      var ctx = new Ctx();
-      var fonte = ctx.createMediaStreamSource(stream);
-      analisador = ctx.createAnalyser();
-      analisador.fftSize = 2048;
-      amostras = new Float32Array(analisador.fftSize);
-      fonte.connect(analisador);
-    } catch (e) { analisador = null; }
+      ctxAudio = new Ctx();
+    } catch (e) { ctxAudio = null; }
+    conectarMedidor();
     setInterval(function () {
       if (analisador) {
         analisador.getFloatTimeDomainData(amostras);
@@ -230,12 +358,17 @@
   // O navegador desacelera os temporizadores de abas em segundo plano.
   // Por isso o "relogio" desta pagina e um gravador auxiliar: ele dispara um
   // evento a cada 2 segundos mesmo com a aba escondida. O audio dele e descartado.
-  function ligarRelogio() {
+  function reiniciarRelogio() {
+    try { if (relogio && relogio.state !== 'inactive') relogio.stop(); } catch (e) {}
     try {
       relogio = new MediaRecorder(stream);
       relogio.ondataavailable = function () { sinalizar(); };
       relogio.start(2000);
     } catch (e) { relogio = null; }
+  }
+
+  function ligarRelogio() {
+    reiniciarRelogio();
     setInterval(sinalizar, 3000);
   }
 
@@ -260,6 +393,11 @@
       pico = 0;
       if (mandaInicio) inicioEnviado = true;
       if (r && r.estado) reagir(r.estado);
+      if (r && !r.pedido_microfone) pedidoEmAndamento = null;
+      if (r && r.pedido_microfone && estadoLocal === 'aguardando' && !trocando && r.pedido_microfone !== pedidoEmAndamento) {
+        pedidoEmAndamento = r.pedido_microfone;
+        trocarMicrofone(r.pedido_microfone, true);
+      }
       return true;
     } catch (e) {
       // sem internet por um instante: tenta de novo no proximo ciclo
@@ -372,6 +510,7 @@
 
   function pintar() {
     var selo = $('selo'), inst = $('instrucao'), tempo = $('tempo');
+    $('mic-escolha').style.display = estadoLocal === 'aguardando' ? '' : 'none';
     if (estadoLocal === 'aguardando') {
       selo.className = 'selo espera'; selo.textContent = 'AGUARDANDO';
       tempo.style.display = 'none';

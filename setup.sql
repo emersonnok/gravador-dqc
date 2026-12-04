@@ -228,3 +228,11 @@ create policy "gravador admin apaga" on storage.objects
 --
 -- insert into public.gravador_admins (user_id)
 -- select id from auth.users where email = 'SEU_EMAIL_AQUI';
+
+-- 8) Escolha de microfone (04/12/2026) ----------------------------------------
+-- Aplicado no banco como a migracao "gravador_escolha_microfone":
+-- colunas microfone_id, microfones (lista do computador do convidado) e
+-- pedido_microfone (troca pedida pelo painel) em gravador_participantes;
+-- funcoes gravador_microfones (convidado informa) e gravador_pedir_microfone
+-- (painel pede a troca); gravador_sinal passou a devolver pedido_microfone e
+-- gravador_painel passou a mostrar as colunas novas.

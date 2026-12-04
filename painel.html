@@ -38,6 +38,7 @@
   .link { font-family:ui-monospace,Consolas,monospace; font-size:13px; background:#14161a; padding:8px 10px; border-radius:8px; word-break:break-all; flex:1; min-width:240px; }
   .estado { font-size:16px; font-weight:700; }
   .alerta { color:var(--warn); font-size:13px; }
+  select.mic { font-size:13px; padding:6px 8px; border-radius:6px; border:1px solid #3a3f49; background:#14161a; color:var(--txt); max-width:240px; }
   .msg { margin-top:10px; font-size:14px; color:var(--warn); min-height:18px; }
 </style>
 </head>
@@ -250,6 +251,10 @@
   document.addEventListener('visibilitychange', atualizar);
 
   function desenhar() {
+    // Enquanto voce escolhe um microfone na lista, a tabela nao e redesenhada
+    // (senao a lista fecharia sozinha a cada atualizacao).
+    var foco = document.activeElement;
+    if (foco && foco.tagName === 'SELECT' && $('corpo').contains(foco)) return;
     var s = dados.sessao, agora = new Date(dados.agora).getTime();
     var nomes = { aguardando: 'Aguardando você iniciar', gravando: 'GRAVANDO', encerrada: 'Encerrada' };
     $('s-estado').textContent = nomes[s.estado] || s.estado;
@@ -290,10 +295,38 @@
       botao.disabled = !!baixando[p.id] || p.partes_enviadas === 0;
       botao.addEventListener('click', function () { baixar(p, atraso || 0); });
 
+      var celMic = el('td', { classe: 'sub' });
+      var mics = Array.isArray(p.microfones) ? p.microfones : [];
+      var podeTrocar = s.estado === 'aguardando' && situacao !== 'sumiu' && situacao !== 'finalizado' && mics.length > 0;
+      if (podeTrocar) {
+        var sel = el('select', { classe: 'mic' });
+        if (!mics.some(function (m) { return m.id === p.microfone_id; })) {
+          sel.appendChild(el('option', { value: '', texto: p.microfone || 'Escolha...', selected: true }));
+        }
+        mics.forEach(function (m) {
+          sel.appendChild(el('option', { value: m.id, texto: m.nome, selected: m.id === p.microfone_id }));
+        });
+        sel.addEventListener('change', async function () {
+          if (!sel.value) return;
+          sel.disabled = true;
+          var rr = await sb.rpc('gravador_pedir_microfone', { p_participante: p.id, p_microfone_id: sel.value });
+          if (rr.error) $('msg-sessao').textContent = 'Não consegui pedir a troca: ' + rr.error.message;
+          sel.blur();
+          atualizar();
+        });
+        celMic.appendChild(sel);
+        if (p.pedido_microfone) celMic.appendChild(el('div', { classe: 'alerta', texto: 'trocando...' }));
+      } else {
+        celMic.textContent = p.microfone || '';
+      }
+      if (/webcam|c[aâ]mera/i.test(p.microfone || '')) {
+        celMic.appendChild(el('div', { classe: 'alerta', texto: 'parece ser o microfone da câmera' }));
+      }
+
       corpo.appendChild(el('tr', null, [
         el('td', { texto: p.nome }), celSituacao, celSom,
         el('td', { texto: partes }), el('td', { texto: inicioTxt }),
-        el('td', { classe: 'sub', texto: p.microfone || '' }), el('td', null, [botao])
+        celMic, el('td', null, [botao])
       ]));
     });
   }
