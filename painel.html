@@ -84,6 +84,7 @@
       <div class="linha" style="margin-top:16px">
         <button class="rec" id="btn-iniciar">Iniciar gravação de todos</button>
         <button class="sec" id="btn-encerrar">Encerrar gravação</button>
+        <button class="sec" id="btn-todos">Baixar todos os áudios</button>
         <button class="sec" id="btn-apagar" style="margin-left:auto">Apagar gravação e áudios</button>
       </div>
       <div class="msg" id="msg-sessao"></div>
@@ -128,6 +129,7 @@
   }
   var sb = window.supabase.createClient(cfg.supabaseUrl, cfg.supabaseAnonKey);
 
+  var baixandoTodos = false;
   var sessoes = [], atual = null, dados = null, ultimoSom = {}, baixando = {}, apagarArmado = false, ciclo = null;
 
   // ---------- login ----------
@@ -266,6 +268,7 @@
     $('s-estado').style.color = s.estado === 'gravando' ? 'var(--rec)' : 'var(--sub)';
     $('btn-iniciar').disabled = s.estado !== 'aguardando';
     $('btn-encerrar').disabled = s.estado !== 'gravando';
+    if (!baixandoTodos) $('btn-todos').disabled = s.estado !== 'encerrada';
 
     var gente = dados.participantes;
     $('vazio').classList.toggle('oculto', gente.length > 0);
@@ -274,7 +277,9 @@
 
     var corpo = $('corpo');
     corpo.textContent = '';
+    var fantasmas = 0;
     gente.forEach(function (p) {
+      if (p.partes_enviadas === 0 && (agora - new Date(p.ultimo_sinal).getTime()) / 1000 > 15) { fantasmas++; return; }
       var semSinal = (agora - new Date(p.ultimo_sinal).getTime()) / 1000;
       var situacao = p.status, texto;
       if (p.status !== 'finalizado' && semSinal > 15) situacao = 'sumiu';
@@ -297,7 +302,9 @@
       var inicioTxt = atraso === null ? '' : '+' + (atraso / 1000).toFixed(2).replace('.', ',') + 's';
 
       var botao = el('button', { classe: 'sec', texto: baixando[p.id] || 'Baixar áudio' });
-      botao.disabled = !!baixando[p.id] || p.partes_enviadas === 0;
+      // Nao deixa baixar enquanto a pessoa ainda esta gravando: o arquivo sairia incompleto.
+      botao.disabled = !!baixando[p.id] || p.partes_enviadas === 0 || situacao === 'gravando' || situacao === 'enviando';
+      if (situacao === 'gravando' || situacao === 'enviando') botao.title = 'Espere a pessoa terminar de gravar para baixar';
       botao.addEventListener('click', function () { baixar(p, atraso || 0); });
 
       var celMic = el('td', { classe: 'sub' });
@@ -335,6 +342,28 @@
       ]));
     });
   }
+
+  // ---------- baixar todos ----------
+  $('btn-todos').addEventListener('click', async function () {
+    if (!dados) return;
+    var botao = $('btn-todos');
+    var lista = dados.participantes.filter(function (p) { return p.partes_enviadas > 0; });
+    if (!lista.length) { $('msg-sessao').textContent = 'Ninguém gravou nada ainda.'; return; }
+    var inicios = lista.filter(function (p) { return p.gravacao_iniciou_em; }).map(function (p) { return new Date(p.gravacao_iniciou_em).getTime(); });
+    var primeiro = inicios.length ? Math.min.apply(null, inicios) : 0;
+    botao.disabled = true;
+    baixandoTodos = true;
+    for (var i = 0; i < lista.length; i++) {
+      botao.textContent = 'Baixando ' + (i + 1) + ' de ' + lista.length + '...';
+      var p = lista[i];
+      var atraso = p.gravacao_iniciou_em ? new Date(p.gravacao_iniciou_em).getTime() - primeiro : 0;
+      await baixar(p, atraso);
+    }
+    baixandoTodos = false;
+    botao.disabled = false;
+    botao.textContent = 'Baixar todos os áudios';
+    $('msg-sessao').textContent = lista.length + ' áudios baixados. Se o Chrome perguntar se pode baixar vários arquivos, clique em Permitir.';
+  });
 
   // ---------- download ----------
   async function listar(pasta) {
